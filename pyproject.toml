@@ -1,0 +1,13 @@
+[project]
+name = "model-platform-batch-sandbox"
+version = "0.1.0"
+description = "PySpark feature-engineering & Slurm batch orchestration reference pipeline"
+requires-python = ">=3.11"
+dependencies = ["pyspark>=3.5.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
