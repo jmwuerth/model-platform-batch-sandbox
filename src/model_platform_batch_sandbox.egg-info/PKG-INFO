@@ -1,6 +1,0 @@
-Metadata-Version: 2.4
-Name: model-platform-batch-sandbox
-Version: 0.1.0
-Summary: PySpark feature-engineering & Slurm batch orchestration reference pipeline
-Requires-Python: >=3.11
-Requires-Dist: pyspark>=3.5.0
