@@ -28,3 +28,6 @@ def test_salted_aggregation_and_poison_quarantine(spark, tmp_path):
     assert curated_rows[0]["account_id"] == "A1"
     assert curated_rows[0]["tx_count"] == 2
     assert curated_rows[0]["tx_total_amount"] == 25.5
+
+    dlq_rows = spark.read.parquet(dlq_dir).collect()
+    assert len(dlq_rows) == 2
