@@ -14,6 +14,50 @@ The workflow in `.github/workflows/ci.yml` enforces QA-to-production separation 
 
 This gate runs the PySpark integration suite before changes merge into `main`, validating the two-stage salted aggregation behavior and Parquet DLQ quarantine routing (including the quarantined row count written to the DLQ dataset).
 
+## Environment Separation & Promotion Architecture (QA vs. Production)
+
+| Stage | Environment | What runs | Data / isolation boundary | Promotion outcome |
+|---|---|---|---|---|
+| Local / Feature Branch | Developer workstation / feature branch | Isolated `pytest` execution using `tmp_path` fixtures | No shared storage; tests read/write ephemeral temp dirs only | Proves logic locally before PR |
+| QA Gate (`.github/workflows/ci.yml`) | GitHub Actions runner (clean `ubuntu-latest`) | Fail-fast automated PySpark integration tests on every Pull Request before merge into `main` | Fresh CI VM with Java 17 + Python 3.11; no production data or cluster state | Only passing changes are eligible to merge into `main` |
+| Production (`batch-prod` Slurm partition) | HPC/Slurm production partition | Promoted code from `main` executed via `slurm/run_feature_job.sbatch` | Validated features written to `data/curated/features`; malformed rows routed to `data/dlq/poison` | Controlled batch run with resource governance and DLQ isolation |
+
+## Operational Runbook & Incident Triage
+
+### Cgroup Memory & Thread Governance (exit code 137 prevention)
+
+`slurm/run_feature_job.sbatch` uses a 50/50 memory split: Slurm reserves `#SBATCH --mem=4G` for the cgroup, while Spark is launched with `--driver-memory 2g`. The remaining headroom is intentional so the JVM has safe space for off-heap Tungsten buffers, native libraries, and Spark/OS worker overhead without breaching the Linux cgroup limit (a common cause of exit code `137` / OOM-kill).
+
+The script also pins native thread pools to the Slurm allocation (`OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK}` and `OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK}`) to prevent math libraries (e.g., BLAS/OpenMP-backed code) from spawning runaway threads that contend with the CPU budget enforced by Slurm/cgroups.
+
+Triage commands:
+
+```bash
+# Check job state, exit code, and peak memory usage
+sacct -j <job_id> --format=JobID,State,ExitCode,MaxRSS
+
+# Quick efficiency summary (CPU/memory utilization vs. allocation)
+seff <job_id>
+```
+
+### Parquet Dead Letter Queue (`data/dlq/poison`) Triage
+
+The pipeline isolates malformed JSON and invalid records using the `is_poison` predicate (corrupt parse records, null/invalid required fields, negative amounts) into `poison_df`. Poison rows are written to the Parquet DLQ (`data/dlq/poison`) with `raw_record` and `quarantined_at`, while valid records continue through aggregation. This keeps the nightly batch SLA intact without silently dropping bad input.
+
+Platform support can inspect quarantined records with:
+
+```python
+from platform_jobs.feature_pipeline import build_spark
+spark = build_spark("dlq-triage")
+spark.read.parquet("data/dlq/poison").select("raw_record", "quarantined_at").show(truncate=False)
+```
+
+## Contributing & Platform Engineering Standards
+
+- **Golden `.sbatch` Guardrails:** Every batch script must declare explicit `--mem`, `--cpus-per-task`, and thread-pinning environment variables (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`) aligned to the Slurm allocation.
+- **Native PySpark SQL Execution:** Prefer `pyspark.sql.functions` and DataFrame transformations over row-by-row Python `@udf` functions so execution stays inside Spark's JVM Tungsten engine and avoids Python worker serialization overhead.
+- **Pull Request Gate:** All PRs must include test coverage for malformed inputs and pass the fail-fast `qa-gate` CI workflow before review.
+
 ## Repository Structure
 
 ```text
