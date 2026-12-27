@@ -1,0 +1,14 @@
+# Default owner for all files in the repository.
+* @jmwuerth
+
+# Architectural review required for Slurm resource governance and cgroup/thread limits.
+/slurm/ @jmwuerth
+
+# CI/CD QA gate and PR governance require platform review.
+/.github/workflows/ @jmwuerth
+
+# PySpark feature pipeline, salting, and DLQ logic require platform review.
+/src/platform_jobs/ @jmwuerth
+
+# ADRs, runbooks, and platform standards require architectural review.
+/docs/ @jmwuerth

@@ -180,11 +180,15 @@ bash run_feature_job.sbatch
 
 ```text
 .
-├── .github/workflows/ci.yml      # GitHub Actions QA gate (Java 17 + Python 3.11 + pytest)
-├── data/                         # Local sample input/output data
-├── slurm/run_feature_job.sbatch  # Slurm batch entrypoint with CPU pinning
-├── src/platform_jobs/            # PySpark feature pipeline implementation
-└── tests/                        # PySpark integration tests
+├── .github/CODEOWNERS                # Default + path-based architectural code ownership
+├── .github/pull_request_template.md  # PR checklist enforcing platform Golden Rules
+├── .github/workflows/ci.yml          # GitHub Actions QA gate (Java 17 + Python 3.11 + pytest)
+├── data/                             # Local sample input/output data
+├── docs/ADR-001.md                   # Architecture Decision Record: resilient PySpark on Slurm
+├── docs/RUNBOOK.md                   # Production support & incident escalation matrix
+├── slurm/run_feature_job.sbatch      # Slurm batch entrypoint with CPU pinning
+├── src/platform_jobs/                # PySpark feature pipeline implementation
+└── tests/                            # PySpark integration tests
 ```
 
 ## Quickstart & Local Demo
