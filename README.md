@@ -101,6 +101,8 @@ spark.read.parquet("data/dlq/poison").select("raw_record", "quarantined_at").sho
 
 ## Engineer Onboarding & Mentoring Guide
 
+- **Asynchronous & Multi-Time-Zone Workflow:** This repository is built for self-service execution across distributed time zones—so engineers working asynchronously never sit blocked waiting for live overlap or shared cluster credentials just to run, debug, or validate a pipeline change.
+
 ### 1. Day-1 Local Inner Loop (Zero Cluster Access Required)
 
 Newly onboarded platform and offshore engineers validate all pipeline logic locally in isolated temp directories before touching `batch-prod` Slurm nodes.
