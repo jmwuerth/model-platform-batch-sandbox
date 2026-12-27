@@ -101,7 +101,8 @@ spark.read.parquet("data/dlq/poison").select("raw_record", "quarantined_at").sho
 
 ## Engineer Onboarding & Mentoring Guide
 
-- **Asynchronous & Multi-Time-Zone Workflow:** This repository is built for self-service execution across distributed time zones—so engineers working asynchronously never sit blocked waiting for live overlap or shared cluster credentials just to run, debug, or validate a pipeline change.
+- **Eliminating Live Overlap Bottlenecks:** Distributed engineers across time zones often have only a narrow window of overlapping working hours. Self-service scripts, explicit environment defaults, and documented guardrails ensure engineers never lose a workday waiting for a live screen-share just to run or debug a pipeline.
+- **Zero-Wait Productivity Before Cluster Provisioning:** In regulated enterprise environments, obtaining SSH keys, Kerberos tickets, or shared Slurm cluster credentials may take more time than expected. Because this repository runs end-to-end locally (`pytest` with isolated `tmp_path` fixtures and `bash run_feature_job.sbatch` local fallback), new engineers can write, test, and validate PySpark transformations and Parquet DLQ behavior on Day 1 without waiting for cluster access.
 
 ### 1. Day-1 Local Inner Loop (Zero Cluster Access Required)
 
