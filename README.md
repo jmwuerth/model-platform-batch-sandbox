@@ -1,5 +1,17 @@
 # Model Platform Batch Sandbox (PySpark + Slurm)
 
+## TLDR
+
+This repository provides an end-to-end blueprint showing how to run reliable, production-grade PySpark data processing jobs inside a shared high-performance computing (HPC) cluster without crashing nodes or losing bad data.
+
+### Core Technical Goals
+
+* **Prevent Out-of-Memory (OOM) Crashes on Data Skew:** Uses two-stage key salting and adaptive query execution so uneven data distributions do not overwhelm a single worker node.
+* **Isolate Bad Data Without Failing Jobs:** Captures malformed JSON or invalid business records and routes them to a separate dead-letter queue (DLQ) in Parquet format, allowing valid records to finish processing on schedule.
+* **Enforce Cluster Resource Limits:** Splits memory evenly between the Java heap and off-heap overhead while locking math library thread counts to allocated CPU cores, preventing Linux cgroup kills on shared servers.
+* **Store Optimized Outputs:** Writes cleaned features partitioned by date so downstream model-scoring jobs can query data efficiently.
+* **Automate Testing & Enable Zero-Wait Onboarding:** Uses a GitHub Actions workflow to verify integration tests before code merges, while letting new developers run the entire workflow locally on day one without needing cluster credentials.
+
 Reference batch feature-engineering pipeline demonstrating resilient data movement and HPC/Slurm workload controls for ML model platforms:
 
 - **Skew-Resistant PySpark Aggregations (`src/platform_jobs/feature_pipeline.py`):** Uses two-stage key salting (`salt` 0–3) alongside Adaptive Query Execution (`spark.sql.adaptive.skewJoin.enabled=true`) to prevent single-executor OOMs on skewed keys.
