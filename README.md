@@ -99,11 +99,36 @@ spark = build_spark("dlq-triage")
 spark.read.parquet("data/dlq/poison").select("raw_record", "quarantined_at").show(truncate=False)
 ```
 
-## Contributing & Platform Engineering Standards
+## Engineer Onboarding & Mentoring Guide
 
-- **Golden `.sbatch` Guardrails:** Every batch script must declare explicit `--mem`, `--cpus-per-task`, and thread-pinning environment variables (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`) aligned to the Slurm allocation.
-- **Native PySpark SQL Execution:** Prefer `pyspark.sql.functions` and DataFrame transformations over row-by-row Python `@udf` functions so execution stays inside Spark's JVM Tungsten engine and avoids Python worker serialization overhead.
-- **Pull Request Gate:** All PRs must include test coverage for malformed inputs and pass the fail-fast `qa-gate` CI workflow before review.
+### 1. Day-1 Local Inner Loop (Zero Cluster Access Required)
+
+Newly onboarded platform and offshore engineers validate all pipeline logic locally in isolated temp directories before touching `batch-prod` Slurm nodes.
+
+```bash
+# 1. Create virtual environment & install dependencies
+python3 -m venv .venv && source .venv/bin/activate
+pip install pyspark pytest
+
+# 2. Run the automated QA integration suite (validates salting + Parquet DLQ)
+PYTHONPATH=src pytest -v
+
+# 3. Smoke-test the Slurm wrapper locally (falls back to local[2] when Slurm is absent)
+bash run_feature_job.sbatch
+```
+
+### 2. Platform Guardrails ("Golden Rules" for Contributors)
+
+- **Stay Inside the JVM (No Unvetted Row UDFs):** Write transformations using native `pyspark.sql.functions` so Spark's Catalyst/Tungsten engine executes inside the JVM, avoiding row-by-row Python `@udf` serialization overhead and worker memory spikes.
+- **Never Drop Corrupt Records Silently:** Use `PERMISSIVE` schema parsing and route malformed or out-of-bounds rows (`is_poison`) to a dedicated Parquet DLQ (`data/dlq/poison`) rather than crashing the batch job or silently skewing model features.
+- **Respect the 50% Slurm Cgroup Memory Rule:** Keep `--driver-memory` at 50–60% of `#SBATCH --mem` and pin `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` to `${SLURM_CPUS_PER_TASK}` to prevent Linux OOM-Killer (exit code 137) crashes on shared compute nodes.
+
+### 3. Code Review & PR Readiness Checklist
+
+- **Skew Safety:** High-cardinality keys (`account_id`) use two-stage salted aggregation or AQE skew joins.
+- **Negative Test Coverage:** `tests/test_feature_pipeline.py` includes malformed JSON and invalid business-rule inputs asserting exact `quarantined_records` counts and Parquet DLQ output.
+- **Fail-Fast QA Gate:** The `.github/workflows/ci.yml` (`qa-gate`) check is green on the Pull Request.
+- **Golden `.sbatch` Guardrails:** Every batch script declares explicit `--mem`, `--cpus-per-task`, and thread-pinning environment variables aligned to the Slurm allocation.
 
 ## Repository Structure
 
