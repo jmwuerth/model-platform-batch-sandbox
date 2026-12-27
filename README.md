@@ -6,6 +6,16 @@
 
 Specifically, its job is to turn messy raw event logs into clean, reliable inputs so that separate downstream ML jobs can safely use them.
 
+### Why Is This Repository Needed?
+
+Most PySpark examples focus on happy-path transformations on dedicated cloud clusters, leaving out the operational guardrails required to run production ML workloads on shared enterprise infrastructure. In regulated banking environments, model platforms fail in predictable ways:
+
+* **Shared Cluster Instability:** Unbounded JVM heaps, thread oversubscription, and skewed account keys trigger Linux cgroup OOM-kills (`ExitCode 137`), crashing jobs and impacting neighboring teams on shared Slurm nodes.
+* **Silent Data Corruption vs. Missed SLAs:** Raw upstream financial feeds inevitably contain malformed JSON or out-of-bounds values. Failing the entire batch misses critical morning scoring SLAs, while silently dropping bad rows skews credit, fraud, and risk models.
+* **QA-to-Production Drift & Onboarding Bottlenecks:** Without automated pre-merge integration gates and local execution parity, distributed engineers lose days waiting for cluster credentials or push untested Spark changes into production.
+
+**This repository solves those gaps in one runnable blueprint**—combining skew-resistant PySpark feature engineering, Parquet Dead-Letter Queue (DLQ) quarantine, strict Slurm/cgroup resource governance, automated CI/CD QA gates, and zero-wait local onboarding.
+
 ## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
 2. **Cleaning & Feature Engineering (`src/platform_jobs/feature_pipeline.py`):** It quarantines corrupt or invalid records into a Dead-Letter Queue (`data/dlq/poison`) and aggregates valid events by `account_id` and `event_date`.
