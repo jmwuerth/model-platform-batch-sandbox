@@ -6,18 +6,18 @@
 
 Specifically, its job is to turn messy raw event logs into clean, reliable inputs so that separate downstream ML jobs can safely use them.
 
-### Where This Pipeline Fits in an ML Platform
+## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
 2. **Cleaning & Feature Engineering (`src/platform_jobs/feature_pipeline.py`):** It quarantines corrupt or invalid records into a Dead-Letter Queue (`data/dlq/poison`) and aggregates valid events by `account_id` and `event_date`.
 3. **Curated Feature Storage (`data/curated/features`):** It saves those pre-computed summaries as date-partitioned Parquet files.
 
-### How Downstream ML Models Use This Output
+## How Downstream ML Models Use This Output
 Once this pipeline finishes, separate downstream jobs consume the `data/curated/features` table for two purposes:
 
 * **Batch Model Scoring (Inference):** A nightly scoring job loads the latest date partition (e.g., `event_date=2026-12-26`) and feeds those account features into an already-trained model to generate predictions (such as fraud risk scores, credit decisions, or churn alerts).
 * **Model Training & Retraining:** Data scientists query historical partitions across many dates to build training datasets when they want to train a new model or retrain an existing one.
 
-### Decoupling model training and scoring
+## Decoupling model training and scoring
 In banking and enterprise ML platforms, **data engineering / feature pipelines** are almost always decoupled from **model training and scoring**:
 
 * **Stability & SLAs:** If raw upstream data has a spike in volume or bad JSON records, The pipeline absorbs the shock—preventing out-of-memory crashes and isolating bad rows—so the downstream scoring models never receive corrupt inputs or miss their morning business SLA.
@@ -25,7 +25,7 @@ In banking and enterprise ML platforms, **data engineering / feature pipelines**
 
 This repository provides an end-to-end blueprint showing how to run reliable, production-grade PySpark data processing jobs inside a shared high-performance computing (HPC) cluster without crashing nodes or losing bad data.
 
-### Core Technical Goals
+## Core Technical Goals
 
 * **Prevent Out-of-Memory (OOM) Crashes on Data Skew:** Uses two-stage key salting and adaptive query execution so uneven data distributions do not overwhelm a single worker node.
 * **Isolate Bad Data Without Failing Jobs:** Captures malformed JSON or invalid business records and routes them to a separate dead-letter queue (DLQ) in Parquet format, allowing valid records to finish processing on schedule.
