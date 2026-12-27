@@ -8,6 +8,53 @@ Reference batch feature-engineering pipeline demonstrating resilient data moveme
 - **Slurm `sbatch` Resource Governance (`slurm/run_feature_job.sbatch`):** Pins `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` to `$SLURM_CPUS_PER_TASK` to prevent cgroup CPU throttling on shared Linux nodes.
 - **GitHub Actions QA Gate (`.github/workflows/ci.yml`):** Runs the PySpark integration tests on push/PR to `main` in an isolated CI environment before merge.
 
+## Batch Platform Architecture & Data Flow
+
+```mermaid
+flowchart TD
+    subgraph T1["Tier 1 · SDLC & QA Gate (.github/workflows/ci.yml)"]
+        PR["Feature Branch PR"] --> GHA["Fail-Fast GitHub Actions Runner<br/>(Java 17 + Python 3.11)"]
+        GHA --> TESTS["pytest Integration Suite<br/>(tmp_path isolation, salted aggregation & DLQ assertions)"]
+        TESTS --> MERGE["Merge Gate to main"]
+    end
+
+    subgraph T2["Tier 2 · Slurm Resource & Cgroup Governance (run_feature_job.sbatch)"]
+        ALLOC["batch-prod Slurm Allocation<br/>(--mem=4G, --cpus-per-task=2)"] --> MEM["50/50 Memory Budget<br/>(--driver-memory 2g JVM heap + 2 GB cgroup headroom<br/>for off-heap/workers)"]
+        MEM --> THREADS["Thread Pinning<br/>(OMP_NUM_THREADS=2, OPENBLAS_NUM_THREADS=2)"]
+    end
+
+    subgraph T3["Tier 3 · PySpark Ingestion & Quarantine (src/platform_jobs/feature_pipeline.py)"]
+        RAW["Raw NDJSON<br/>(data/raw/events.ndjson)"] --> SCHEMA["RAW_SCHEMA<br/>(PERMISSIVE mode)"]
+        SCHEMA --> FILTER["is_poison Validation Filter"]
+        FILTER -->|Quarantine Path| POISON["poison_df<br/>(raw_record, quarantined_at)"]
+        POISON --> DLQ["Parquet DLQ<br/>(data/dlq/poison)"]
+        FILTER -->|Valid Path| VALID["valid_df"]
+        VALID --> SALT["Stage 1 Salt (0..3) & partial_agg"]
+        SALT --> REAGG["Stage 2 Re-Aggregation<br/>(features_df)"]
+    end
+
+    subgraph T4["Tier 4 · Curated Feature Store"]
+        CURATED["Date-Partitioned Parquet Output<br/>(data/curated/features, partitioned by event_date)<br/>Ready for downstream batch model scoring"]
+    end
+
+    MERGE -->|"promoted code from main"| ALLOC
+    THREADS --> RAW
+    REAGG --> CURATED
+
+    classDef qa fill:#E8F1FF,stroke:#2B6CB0,stroke-width:1px,color:#1A365D;
+    classDef slurm fill:#F3E8FF,stroke:#805AD5,stroke-width:1px,color:#322659;
+    classDef spark fill:#E6FFFA,stroke:#2C7A7B,stroke-width:1px,color:#234E52;
+    classDef store fill:#FFFBEA,stroke:#B7791F,stroke-width:1px,color:#5F370E;
+    classDef gate fill:#FEEBC8,stroke:#DD6B20,stroke-width:1px,color:#7B341E;
+
+    class PR,GHA,TESTS,MERGE qa;
+    class ALLOC,MEM,THREADS slurm;
+    class RAW,SCHEMA,FILTER,POISON,VALID,SALT,REAGG,DLQ spark;
+    class CURATED store;
+```
+
+*The diagram separates pre-merge QA validation from `batch-prod` Slurm execution, showing how promoted code runs within pinned CPU and split-memory cgroup limits. It also traces how `is_poison` quarantine routes bad records to the Parquet DLQ so valid feature aggregation and curated outputs continue protecting batch SLAs.*
+
 ## CI/CD & Automated QA Gate
 
 The workflow in `.github/workflows/ci.yml` enforces QA-to-production separation by running on every `push` and `pull_request` targeting `main`. Its `qa-gate` job provisions a clean `ubuntu-latest` runner, checks out the repository, installs Java 17 (Temurin) and Python 3.11, installs dependencies (`requirements.txt` when present, otherwise `pyspark` and `pytest`), and executes `PYTHONPATH=src pytest -v`.
