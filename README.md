@@ -46,6 +46,14 @@ This repository provides an end-to-end blueprint showing how to run reliable, pr
 Reference batch feature-engineering pipeline demonstrating resilient data movement and HPC/Slurm workload controls for ML model platforms:
 
 - **Skew-Resistant PySpark Aggregations (`src/platform_jobs/feature_pipeline.py`):** Uses two-stage key salting (`salt` 0–3) alongside Adaptive Query Execution (`spark.sql.adaptive.skewJoin.enabled=true`) to prevent single-executor OOMs on skewed keys.
+
+  In two-stage salted aggregation, each incoming row is independently assigned a random or deterministic integer salt between 0 and N - 1 (where N is the number of buckets/partitions you want to split a skewed key into). The most common approach uses a pseudo-random number generator per row (N=4 in this example):
+
+  ```sql
+  CAST(FLOOR(RAND() * 4) AS INT) AS salt  -- Assigns 0 through 3
+  ```
+
+  Because `RAND()` is evaluated independently for every row, a single massive `account_id` with 10 million rows will have roughly 2.5 million rows tagged with `salt = 0`, 2.5 million with `salt = 1`, and so on.
 - **Poison-Record Quarantine (Parquet DLQ):** Uses `PERMISSIVE` schema parsing (`_corrupt_record`) and domain validation to route malformed/invalid records to a separate DLQ dataset without failing the batch.
 - **Partitioned Curated Storage:** Writes output partitioned by `event_date` (`partitionBy("event_date")`) for efficient downstream partition pruning.
 - **Slurm `sbatch` Resource Governance (`slurm/run_feature_job.sbatch`):** Pins `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` to `$SLURM_CPUS_PER_TASK` to prevent cgroup CPU throttling on shared Linux nodes.
