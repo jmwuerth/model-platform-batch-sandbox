@@ -21,6 +21,7 @@ Most PySpark examples focus on happy-path transformations on dedicated cloud clu
 * **AI Coding Agent Guardrails (`AGENTS.md`):** Automatically loaded in every agent session to enforce our Golden Rules—no unvetted row-level Python UDFs (native JVM Spark SQL functions only), Parquet DLQ quarantine for corrupt records (`data/dlq/poison`), the 50% Slurm cgroup/driver-memory split with math-library threads pinned to allocated cores, skew-safe two-stage salting/AQE joins, and negative test coverage for bad inputs.
 * **Automated Quality & Security Gates (`.github/workflows/ci.yml`):** GitHub Actions runs `ruff`, `bandit`, `pip-audit`, and the full `pytest` integration suite on every push and every PR targeting `main`, complementing zero-wait local execution via `pytest` and the local Slurm wrapper smoke test.
 * **Trust Green Pull Requests Without Line-by-Line Review:** `pytest` proves the pipeline logic works (including corrupt-input negative cases), while the three-layer static shield—`ruff`, `bandit`, and `pip-audit`—keeps AI-generated and human-written code clean, secure, and free of vulnerable dependencies before merge.
+* **Defense-in-Depth Automation:** An 80%+ coverage floor (`pytest-cov`), CodeQL semantic analysis, Gitleaks secret scanning, and a CycloneDX JSON SBOM on every build extend the gate from code style to supply-chain and secret hygiene.
 
 ## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
@@ -114,22 +115,30 @@ flowchart TD
 
 ## CI/CD & Automated QA Gate
 
-The workflow in `.github/workflows/ci.yml` enforces QA-to-production separation by running on every `push` (all branches) and every `pull_request` targeting `main`. Its `qa-gate` job provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs project dependencies from `pyproject.toml` (`requirements.txt` when present, otherwise `pip install -e .`) along with `pytest`, `ruff`, `bandit`, and `pip-audit`, then runs the full pre-merge verification pipeline:
+The workflows in `.github/workflows/` (`ci.yml`, `codeql.yml`, `secret-scan.yml`, and `sbom.yml`) enforce QA-to-production separation on every `push` (all branches for CI, secret scanning, and SBOM) and every `pull_request` targeting `main`. The `qa-gate` job in `.github/workflows/ci.yml` provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs project dependencies from `pyproject.toml` (`requirements.txt` when present, otherwise `pip install -e ".[test]"`) along with `pytest`, `ruff`, `bandit`, and `pip-audit`, then runs the full pre-merge verification pipeline:
 
-The `qa-gate` combines a **three-layer static verification shield** with the full PySpark integration suite:
+The automated gate combines a **three-layer static verification shield** with the PySpark integration suite and defense-in-depth security workflows:
 
-| Layer | Tool (CI command) | What it adds |
+| Layer | Tool (CI command / workflow) | What it adds |
 |---|---|---|
-| Code quality | **Ruff (Code Linter & Formatter)** — `ruff check .` | Catches unused imports, undefined variables, and messy formatting in milliseconds, keeping AI-generated and human-written code clean and consistent without manual style reviews. |
-| Static security (SAST) | **Bandit (Static Security Scanner / SAST)** — `bandit -r src/` | Scans Python source code for common security flaws—such as hardcoded credentials, unsafe `subprocess` shell execution, or insecure file paths—before code can merge into `main`. |
-| Supply-chain security (SCA) | **pip-audit (Dependency Vulnerability Scanner / SCA)** — `pip-audit` | Checks installed Python packages (like `pyspark` and its dependencies) against known CVE vulnerability databases, preventing supply-chain risks from entering production batch jobs. |
-| Behavioral correctness | **pytest (Integration Suite)** — `PYTHONPATH=src pytest -v` | Proves the logic works on test cases: two-stage salted aggregation, Parquet DLQ quarantine routing (including exact `quarantined_records` counts), and corrupt-input negative coverage. |
+| Code quality | **Ruff (Code Linter & Formatter)** — `ruff check .` (`ci.yml`) | Catches unused imports, undefined variables, and messy formatting in milliseconds, keeping AI-generated and human-written code clean and consistent without manual style reviews. |
+| Static security (SAST) | **Bandit (Static Security Scanner / SAST)** — `bandit -r src/` (`ci.yml`) | Scans Python source code for common security flaws—such as hardcoded credentials, unsafe `subprocess` shell execution, or insecure file paths—before code can merge into `main`. |
+| Supply-chain security (SCA) | **pip-audit (Dependency Vulnerability Scanner / SCA)** — `pip-audit` (`ci.yml`) | Checks installed Python packages (like `pyspark` and its dependencies) against known CVE vulnerability databases, preventing supply-chain risks from entering production batch jobs. |
+| Behavioral correctness | **pytest (Integration Suite)** — `PYTHONPATH=src pytest -v` (`ci.yml`) | Proves the logic works on test cases: two-stage salted aggregation, Parquet DLQ quarantine routing (including exact `quarantined_records` counts), and corrupt-input negative coverage. |
+| Coverage floor | **80%+ Test Coverage Floor (`pytest-cov`)** — `--cov=platform_jobs --cov-report=term-missing --cov-fail-under=80` (`ci.yml`) | Blocks merges if new or modified pipeline code drops test coverage below 80%, ensuring AI-generated code cannot land with untested branches. |
+| Semantic analysis | **CodeQL Semantic Analysis** — `codeql.yml` | Performs deep Python data-flow and taint analysis to catch injection flaws and unsafe deserialization on pushes and pull requests to `main`. |
+| Secret hygiene | **Secret Scanning (`secret-scan.yml` / Gitleaks)** | Scans pushes and pull requests to prevent leaked credentials, tokens, or keytabs from entering `main`. |
+| Supply-chain inventory | **CycloneDX SBOM & SHA-Pinned Actions** — `sbom.yml` | Generates a machine-readable CycloneDX JSON SBOM artifact on every build and pins all GitHub Actions (`checkout`, `setup-python`, `setup-java`, `upload-artifact`, `codeql-action`, `gitleaks-action`) to immutable commit SHAs with version comments. |
 
-All four checks must pass before changes merge into `main`, while developers can run the same verification locally (`ruff`, `bandit`, `pip-audit`, `pytest`, and `bash slurm/run_feature_job.sbatch`) with zero cluster wait.
+All `qa-gate` checks plus the CodeQL and Gitleaks security workflows must pass before changes merge into `main`, while developers can run the same verification locally (`ruff`, `bandit`, `pip-audit`, `pytest --cov=platform_jobs --cov-fail-under=80`, and `bash slurm/run_feature_job.sbatch`) with zero cluster wait.
+
+### Dual-Control Governance
+
+`.github/CODEOWNERS` protects high-blast-radius files—`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, and `slurm/*.sbatch`—with explicit code-owner sign-off. This dual-control boundary ensures AI coding agents cannot silently weaken their own guardrails, CI/security checks, dependency definitions, or Slurm cgroup/thread limits without human review.
 
 ### Why This Matters for Automated AI Verification
 
-When AI agents generate or refactor code quickly, `pytest` proves the logic works on test cases, while `ruff`, `bandit`, and `pip-audit` ensure the code is maintainable, secure, and safe to deploy. Combined with the mandatory agent guardrails in `AGENTS.md`, this **allows you to trust green pull requests without reading every line of code**—automating the repetitive review work so engineers can focus on architecture and operational risk.
+When AI agents generate or refactor code quickly, `pytest` proves the logic works on test cases, while `ruff`, `bandit`, `pip-audit`, CodeQL, and Gitleaks ensure the code is maintainable, secure, and safe to deploy. Combined with the mandatory agent guardrails in `AGENTS.md` and the dual-control `CODEOWNERS` rules, this **allows you to trust green pull requests without reading every line of code**—automating the repetitive review work so engineers can focus on architecture and operational risk.
 
 ## Environment Separation & Promotion Architecture (QA vs. Production)
 
@@ -209,7 +218,10 @@ bash run_feature_job.sbatch
 .
 ├── .github/CODEOWNERS                # Default + path-based architectural code ownership
 ├── .github/pull_request_template.md  # PR checklist enforcing platform Golden Rules
-├── .github/workflows/ci.yml          # GitHub Actions QA gate (Java 17 + Python 3.11 + pytest)
+├── .github/workflows/ci.yml          # QA gate: ruff, bandit, pip-audit, pytest-cov (80% floor)
+├── .github/workflows/codeql.yml      # Python semantic taint and data-flow analysis
+├── .github/workflows/secret-scan.yml # Gitleaks secret scanning on push and PR
+├── .github/workflows/sbom.yml        # CycloneDX JSON SBOM artifact on every build
 ├── AGENTS.md                         # AI coding agent guardrails and verification rules
 ├── data/                             # Local sample input/output data
 ├── docs/ADR-001.md                   # Architecture Decision Record: resilient PySpark on Slurm
