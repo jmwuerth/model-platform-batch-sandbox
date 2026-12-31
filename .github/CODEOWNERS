@@ -4,11 +4,19 @@
 # Architectural review required for Slurm resource governance and cgroup/thread limits.
 /slurm/ @jmwuerth
 
-# CI/CD QA gate and PR governance require platform review.
-/.github/workflows/ @jmwuerth
-
 # PySpark feature pipeline, salting, and DLQ logic require platform review.
 /src/platform_jobs/ @jmwuerth
 
 # ADRs, runbooks, and platform standards require architectural review.
 /docs/ @jmwuerth
+
+# CI/CD QA gate and PR governance require platform review.
+/.github/workflows/ @jmwuerth
+
+# Dual-control protection: explicit code-owner sign-off is required on these paths
+# so AI agents cannot silently weaken their own guardrails, CI/security gates,
+# dependency definitions, or Slurm cgroup/thread resource limits.
+/AGENTS.md                  @jmwuerth
+/.github/workflows/         @jmwuerth
+/pyproject.toml             @jmwuerth
+/slurm/*.sbatch             @jmwuerth
