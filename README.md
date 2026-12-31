@@ -20,6 +20,7 @@ Most PySpark examples focus on happy-path transformations on dedicated cloud clu
 
 * **AI Coding Agent Guardrails (`AGENTS.md`):** Automatically loaded in every agent session to enforce our Golden Rules—no unvetted row-level Python UDFs (native JVM Spark SQL functions only), Parquet DLQ quarantine for corrupt records (`data/dlq/poison`), the 50% Slurm cgroup/driver-memory split with math-library threads pinned to allocated cores, skew-safe two-stage salting/AQE joins, and negative test coverage for bad inputs.
 * **Automated Quality & Security Gates (`.github/workflows/ci.yml`):** GitHub Actions runs `ruff`, `bandit`, `pip-audit`, and the full `pytest` integration suite on every push and every PR targeting `main`, complementing zero-wait local execution via `pytest` and the local Slurm wrapper smoke test.
+* **Trust Green Pull Requests Without Line-by-Line Review:** `pytest` proves the pipeline logic works (including corrupt-input negative cases), while the three-layer static shield—`ruff`, `bandit`, and `pip-audit`—keeps AI-generated and human-written code clean, secure, and free of vulnerable dependencies before merge.
 
 ## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
@@ -115,12 +116,20 @@ flowchart TD
 
 The workflow in `.github/workflows/ci.yml` enforces QA-to-production separation by running on every `push` (all branches) and every `pull_request` targeting `main`. Its `qa-gate` job provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs project dependencies from `pyproject.toml` (`requirements.txt` when present, otherwise `pip install -e .`) along with `pytest`, `ruff`, `bandit`, and `pip-audit`, then runs the full pre-merge verification pipeline:
 
-* **`ruff check .`**: static linting and import-formatting checks to keep code style consistent.
-* **`bandit -r src/`**: static security analysis of the pipeline source for common Python vulnerabilities.
-* **`pip-audit`**: dependency vulnerability audit against published security advisories.
-* **`PYTHONPATH=src pytest -v`**: the full PySpark integration suite, validating two-stage salted aggregation behavior and Parquet DLQ quarantine routing (including the quarantined row count written to the DLQ dataset).
+The `qa-gate` combines a **three-layer static verification shield** with the full PySpark integration suite:
+
+| Layer | Tool (CI command) | What it adds |
+|---|---|---|
+| Code quality | **Ruff (Code Linter & Formatter)** — `ruff check .` | Catches unused imports, undefined variables, and messy formatting in milliseconds, keeping AI-generated and human-written code clean and consistent without manual style reviews. |
+| Static security (SAST) | **Bandit (Static Security Scanner / SAST)** — `bandit -r src/` | Scans Python source code for common security flaws—such as hardcoded credentials, unsafe `subprocess` shell execution, or insecure file paths—before code can merge into `main`. |
+| Supply-chain security (SCA) | **pip-audit (Dependency Vulnerability Scanner / SCA)** — `pip-audit` | Checks installed Python packages (like `pyspark` and its dependencies) against known CVE vulnerability databases, preventing supply-chain risks from entering production batch jobs. |
+| Behavioral correctness | **pytest (Integration Suite)** — `PYTHONPATH=src pytest -v` | Proves the logic works on test cases: two-stage salted aggregation, Parquet DLQ quarantine routing (including exact `quarantined_records` counts), and corrupt-input negative coverage. |
 
 All four checks must pass before changes merge into `main`, while developers can run the same verification locally (`ruff`, `bandit`, `pip-audit`, `pytest`, and `bash slurm/run_feature_job.sbatch`) with zero cluster wait.
+
+### Why This Matters for Automated AI Verification
+
+When AI agents generate or refactor code quickly, `pytest` proves the logic works on test cases, while `ruff`, `bandit`, and `pip-audit` ensure the code is maintainable, secure, and safe to deploy. Combined with the mandatory agent guardrails in `AGENTS.md`, this **allows you to trust green pull requests without reading every line of code**—automating the repetitive review work so engineers can focus on architecture and operational risk.
 
 ## Environment Separation & Promotion Architecture (QA vs. Production)
 
