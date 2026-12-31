@@ -19,4 +19,5 @@
 /AGENTS.md                  @jmwuerth
 /.github/workflows/         @jmwuerth
 /pyproject.toml             @jmwuerth
+/requirements.lock          @jmwuerth
 /slurm/*.sbatch             @jmwuerth

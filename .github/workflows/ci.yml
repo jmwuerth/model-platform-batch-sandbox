@@ -27,15 +27,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Install hash-pinned dependencies
         run: |
           python -m pip install --upgrade pip "setuptools>=84.1.0"
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          else
-            pip install -e ".[test]"
-          fi
-          pip install pytest ruff bandit pip-audit
+          pip install --require-hashes -r requirements.lock
+          pip install --no-deps -e .
 
       - name: Lint with ruff
         run: ruff check .

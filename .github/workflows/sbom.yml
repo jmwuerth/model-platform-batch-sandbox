@@ -21,10 +21,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install project and CycloneDX generator
+      - name: Install hash-pinned project and CycloneDX generator
         run: |
           python -m pip install --upgrade pip "setuptools>=84.1.0"
-          pip install -e . cyclonedx-bom
+          pip install --require-hashes -r requirements.lock
+          pip install --no-deps -e .
 
       - name: Generate CycloneDX JSON SBOM
         run: cyclonedx-py environment --pyproject pyproject.toml --of JSON -o sbom.json

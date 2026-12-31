@@ -1,5 +1,7 @@
 # Model Platform Batch Sandbox (PySpark + Slurm)
 
+[![CI](https://github.com/jmwuerth/model-platform-batch-sandbox/actions/workflows/ci.yml/badge.svg)](https://github.com/jmwuerth/model-platform-batch-sandbox/actions/workflows/ci.yml)
+
 ## TLDR
 
 **This pipeline does not train or update a machine learning model directly.** Instead, it acts as the **upstream data preparation and feature-engineering layer** that feeds a model platform.
@@ -22,6 +24,7 @@ Most PySpark examples focus on happy-path transformations on dedicated cloud clu
 * **Automated Quality & Security Gates (`.github/workflows/ci.yml`):** GitHub Actions runs `ruff`, `bandit`, `pip-audit`, and the full `pytest` integration suite on every push and every PR targeting `main`, complementing zero-wait local execution via `pytest` and the local Slurm wrapper smoke test.
 * **Trust Green Pull Requests Without Line-by-Line Review:** `pytest` proves the pipeline logic works (including corrupt-input negative cases), while the three-layer static shield—`ruff`, `bandit`, and `pip-audit`—keeps AI-generated and human-written code clean, secure, and free of vulnerable dependencies before merge.
 * **Defense-in-Depth Automation:** An 80%+ coverage floor (`pytest-cov`), CodeQL semantic analysis, Gitleaks secret scanning, and a CycloneDX JSON SBOM on every build extend the gate from code style to supply-chain and secret hygiene.
+* **Hash-Pinned Supply Chain & Disclosure:** `requirements.lock` pins SHA-256 wheel hashes installed with `pip install --require-hashes`, `dependency-review.yml` blocks vulnerable PR dependencies, and `SECURITY.md` defines supported versions and private vulnerability reporting.
 
 ## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
@@ -71,8 +74,9 @@ Reference batch feature-engineering pipeline demonstrating resilient data moveme
 ```mermaid
 flowchart TD
     subgraph T1["Tier 1 · SDLC & QA Gate (AGENTS.md, CODEOWNERS & GitHub Actions)"]
-        PR["Authoring & Dual-Control<br/>Feature Branch PR guided by AGENTS.md<br/>Protected by .github/CODEOWNERS sign-off"] --> GHA["SHA-Pinned GitHub Actions Runner<br/>(Java 17 + Python 3.11)"]
-        GHA --> STATIC["Static & Supply-Chain Security Shield<br/>ruff (lint/format), bandit (SAST), pip-audit (SCA)<br/>CodeQL (semantic analysis), Gitleaks (secret scan), CycloneDX SBOM"]
+        PR["Authoring & Dual-Control<br/>Feature Branch PR guided by AGENTS.md<br/>Protected by .github/CODEOWNERS sign-off<br/>SECURITY.md private disclosure policy"] --> GHA["SHA-Pinned GitHub Actions Runner<br/>(Java 17 + Python 3.11)"]
+        GHA --> LOCK["Hash-Pinned Supply Chain & Dependency Review<br/>requirements.lock (pip install --require-hashes)<br/>dependency-review.yml (fail-on-severity: moderate)"]
+        LOCK --> STATIC["Static & Supply-Chain Security Shield<br/>ruff (lint/format), bandit (SAST), pip-audit (SCA)<br/>CodeQL (semantic analysis), Gitleaks (secret scan), CycloneDX SBOM"]
         STATIC --> TESTS["Behavioral & Coverage Gate<br/>pytest Integration Suite<br/>(tmp_path isolation, salted aggregation & DLQ assertions)"]
         TESTS --> COV["80%+ Test Coverage Floor<br/>(pytest-cov --cov-fail-under=80)"]
         COV --> MERGE["Merge Gate to main"]
@@ -107,17 +111,17 @@ flowchart TD
     classDef store fill:#FFFBEA,stroke:#B7791F,stroke-width:1px,color:#5F370E;
     classDef gate fill:#FEEBC8,stroke:#DD6B20,stroke-width:1px,color:#7B341E;
 
-    class PR,GHA,STATIC,TESTS,COV,MERGE qa;
+    class PR,GHA,LOCK,STATIC,TESTS,COV,MERGE qa;
     class ALLOC,MEM,THREADS slurm;
     class RAW,SCHEMA,FILTER,POISON,VALID,SALT,REAGG,DLQ spark;
     class CURATED store;
 ```
 
-*The diagram separates pre-merge AI governance and the multi-layered static/security shield (SHA-pinned `ruff`, `bandit`, `pip-audit`, CodeQL, Gitleaks, and CycloneDX SBOM) plus the 80%+ `pytest` coverage gate from `batch-prod` Slurm execution, showing how promoted code runs within pinned CPU and split-memory cgroup limits. It also traces how `is_poison` quarantine routes bad records to the Parquet DLQ so valid feature aggregation and curated outputs continue protecting batch SLAs.*
+*The diagram separates pre-merge AI governance, hash-pinned `requirements.lock` installs, PR Dependency Review, and the multi-layered static/security shield (SHA-pinned `ruff`, `bandit`, `pip-audit`, CodeQL, Gitleaks, and CycloneDX SBOM) plus the 80%+ `pytest` coverage gate from `batch-prod` Slurm execution, showing how promoted code runs within pinned CPU and split-memory cgroup limits. It also traces how `is_poison` quarantine routes bad records to the Parquet DLQ so valid feature aggregation and curated outputs continue protecting batch SLAs.*
 
 ## CI/CD & Automated QA Gate
 
-The workflows in `.github/workflows/` (`ci.yml`, `codeql.yml`, `secret-scan.yml`, and `sbom.yml`) enforce QA-to-production separation on every `push` (all branches for CI, secret scanning, and SBOM) and every `pull_request` targeting `main`. The `qa-gate` job in `.github/workflows/ci.yml` provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs project dependencies from `pyproject.toml` (`requirements.txt` when present, otherwise `pip install -e ".[test]"`) along with `pytest`, `ruff`, `bandit`, and `pip-audit`, then runs the full pre-merge verification pipeline:
+The workflows in `.github/workflows/` (`ci.yml`, `codeql.yml`, `secret-scan.yml`, `sbom.yml`, and `dependency-review.yml`) enforce QA-to-production separation on every `push` (all branches for CI, secret scanning, and SBOM) and every `pull_request` targeting `main`. The `qa-gate` job in `.github/workflows/ci.yml` provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs all runtime, test, lint, security, and SBOM tools from the SHA-256 hash-pinned `requirements.lock` with `pip install --require-hashes -r requirements.lock` followed by `pip install --no-deps -e .`, then runs the full pre-merge verification pipeline:
 
 The automated gate combines a **three-layer static verification shield** with the PySpark integration suite and defense-in-depth security workflows:
 
@@ -130,13 +134,15 @@ The automated gate combines a **three-layer static verification shield** with th
 | Coverage floor | **80%+ Test Coverage Floor (`pytest-cov`)** — `--cov=platform_jobs --cov-report=term-missing --cov-fail-under=80` (`ci.yml`) | Blocks merges if new or modified pipeline code drops test coverage below 80%, ensuring AI-generated code cannot land with untested branches. |
 | Semantic analysis | **CodeQL Semantic Analysis** — `codeql.yml` | Performs deep Python data-flow and taint analysis to catch injection flaws and unsafe deserialization on pushes and pull requests to `main`. |
 | Secret hygiene | **Secret Scanning (`secret-scan.yml` / Gitleaks)** | Scans pushes and pull requests to prevent leaked credentials, tokens, or keytabs from entering `main`. |
-| Supply-chain inventory | **CycloneDX SBOM & SHA-Pinned Actions** — `sbom.yml` | Generates a machine-readable CycloneDX JSON SBOM artifact on every build and pins all GitHub Actions (`checkout`, `setup-python`, `setup-java`, `upload-artifact`, `codeql-action`, `gitleaks-action`) to immutable commit SHAs with version comments. |
+| Supply-chain inventory | **CycloneDX SBOM & SHA-Pinned Actions** — `sbom.yml` | Generates a machine-readable CycloneDX JSON SBOM artifact on every build and pins all GitHub Actions (`checkout`, `setup-python`, `setup-java`, `upload-artifact`, `codeql-action`, `gitleaks-action`, `dependency-review-action`) to immutable commit SHAs with version comments. |
+| Hash-pinned installs | **SHA-256 `requirements.lock`** — `pip install --require-hashes -r requirements.lock` (`ci.yml`, `sbom.yml`) | Installs exact, hash-verified versions of `pyspark`, `pytest`, `pytest-cov`, `ruff`, `bandit`, `pip-audit`, `cyclonedx-bom`, and all transitive packages, blocking unpinned or tampered dependencies in CI. |
+| PR dependency review | **Dependency Review** — `dependency-review.yml` | Blocks pull requests that introduce newly vulnerable dependencies at `fail-on-severity: moderate` before they can reach `main`. |
 
-All `qa-gate` checks plus the CodeQL and Gitleaks security workflows must pass before changes merge into `main`, while developers can run the same verification locally (`ruff`, `bandit`, `pip-audit`, `pytest --cov=platform_jobs --cov-fail-under=80`, and `bash slurm/run_feature_job.sbatch`) with zero cluster wait.
+All `qa-gate` checks plus the CodeQL, Gitleaks, and Dependency Review security workflows must pass before changes merge into `main`. `SECURITY.md` documents supported versions (`main` / `v1.x`) and private vulnerability reporting via GitHub Security Advisories. Developers can run the same verification locally (`pip install --require-hashes -r requirements.lock`, `ruff`, `bandit`, `pip-audit`, `pytest --cov=platform_jobs --cov-fail-under=80`, and `bash slurm/run_feature_job.sbatch`) with zero cluster wait.
 
 ### Dual-Control Governance
 
-`.github/CODEOWNERS` protects high-blast-radius files—`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, and `slurm/*.sbatch`—with explicit code-owner sign-off. This dual-control boundary ensures AI coding agents cannot silently weaken their own guardrails, CI/security checks, dependency definitions, or Slurm cgroup/thread limits without human review.
+`.github/CODEOWNERS` protects high-blast-radius files—`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, `requirements.lock`, and `slurm/*.sbatch`—with explicit code-owner sign-off. This dual-control boundary ensures AI coding agents cannot silently weaken their own guardrails, CI/security checks, hash-pinned dependency definitions, or Slurm cgroup/thread limits without human review.
 
 ### Why This Matters for Automated AI Verification
 
@@ -218,19 +224,22 @@ bash run_feature_job.sbatch
 
 ```text
 .
-├── .github/CODEOWNERS                # Default + path-based architectural code ownership
-├── .github/pull_request_template.md  # PR checklist enforcing platform Golden Rules
-├── .github/workflows/ci.yml          # QA gate: ruff, bandit, pip-audit, pytest-cov (80% floor)
-├── .github/workflows/codeql.yml      # Python semantic taint and data-flow analysis
-├── .github/workflows/secret-scan.yml # Gitleaks secret scanning on push and PR
-├── .github/workflows/sbom.yml        # CycloneDX JSON SBOM artifact on every build
-├── AGENTS.md                         # AI coding agent guardrails and verification rules
-├── data/                             # Local sample input/output data
-├── docs/ADR-001.md                   # Architecture Decision Record: resilient PySpark on Slurm
-├── docs/RUNBOOK.md                   # Production support & incident escalation matrix
-├── slurm/run_feature_job.sbatch      # Slurm batch entrypoint with CPU pinning
-├── src/platform_jobs/                # PySpark feature pipeline implementation
-└── tests/                            # PySpark integration tests
+├── .github/CODEOWNERS                      # Default + path-based architectural code ownership
+├── .github/pull_request_template.md        # PR checklist enforcing platform Golden Rules
+├── .github/workflows/ci.yml                # QA gate: hash-pinned ruff, bandit, pip-audit, pytest-cov
+├── .github/workflows/codeql.yml            # Python semantic taint and data-flow analysis
+├── .github/workflows/dependency-review.yml # Block moderate+ vulnerable PR dependencies
+├── .github/workflows/secret-scan.yml       # Gitleaks secret scanning on push and PR
+├── .github/workflows/sbom.yml              # CycloneDX JSON SBOM artifact on every build
+├── AGENTS.md                               # AI coding agent guardrails and verification rules
+├── data/                                   # Local sample input/output data
+├── docs/ADR-001.md                         # Architecture Decision Record: resilient PySpark on Slurm
+├── docs/RUNBOOK.md                         # Production support & incident escalation matrix
+├── requirements.lock                       # SHA-256 hash-pinned runtime, test, lint, security & SBOM deps
+├── SECURITY.md                             # Supported versions & private vulnerability disclosure
+├── slurm/run_feature_job.sbatch            # Slurm batch entrypoint with CPU pinning
+├── src/platform_jobs/                      # PySpark feature pipeline implementation
+└── tests/                                  # PySpark integration tests
 ```
 
 ## Quickstart & Local Demo

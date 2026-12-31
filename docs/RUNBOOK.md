@@ -17,8 +17,8 @@ This runbook covers L1/offshore triage and Principal Engineer escalation for the
 ### CVE / Security Incident (SBOM, `pip-audit`, CodeQL, Gitleaks)
 
 * **Retrieve the CycloneDX SBOM:** Each build uploads a `cyclonedx-sbom` artifact containing `sbom.json` from `.github/workflows/sbom.yml`. Download the latest build artifact with `gh run list --workflow=SBOM` followed by `gh run download <run_id> -n cyclonedx-sbom`, then search `sbom.json` for the affected Python package (e.g., `pyspark` or a transitive dependency) and its installed version before patching.
-* **Audit `pip-audit` / CodeQL findings:** Reproduce locally with `pip-audit` (check the `qa-gate` "Audit dependencies with pip-audit" step in CI for the exact advisory IDs and fix versions; a stale runner `setuptools` is patched in CI via `pip install --upgrade pip "setuptools>=84.1.0"`). For CodeQL semantic taint/data-flow alerts, inspect the repository's **Security → Code scanning** tab or `gh run list --workflow=CodeQL`. For Gitleaks alerts, check the `Secret Scan` workflow and rotate any exposed credential before rewriting history.
-* **Escalation:** Escalate confirmed CVEs in `pyspark`/transitive dependencies, CodeQL security findings, or Gitleaks secret detections to the Principal Engineer and platform security immediately. Never weaken a CI gate, disable `is_poison`, or loosen cgroup limits as a workaround.
+* **Audit `pip-audit` / CodeQL / Dependency Review findings:** Reproduce locally by installing the hash-pinned environment (`pip install --require-hashes -r requirements.lock && pip install --no-deps -e .`) and running `pip-audit` (check the `qa-gate` "Audit dependencies with pip-audit" step in CI for the exact advisory IDs and fix versions; a stale runner `setuptools` is patched in CI via `pip install --upgrade pip "setuptools>=84.1.0"`). For PR-introduced moderate+ vulnerable dependencies, inspect the `Dependency Review` workflow check on the PR. For CodeQL semantic taint/data-flow alerts, inspect the repository's **Security → Code scanning** tab or `gh run list --workflow=CodeQL`. For Gitleaks alerts, check the `Secret Scan` workflow and rotate any exposed credential before rewriting history.
+* **Escalation:** Escalate confirmed CVEs in `pyspark`/transitive dependencies, CodeQL or Dependency Review security findings, or Gitleaks secret detections to the Principal Engineer and platform security immediately. Never weaken a CI gate, disable `is_poison`, or loosen cgroup limits as a workaround.
 
 ### Reproducing a Failing Pre-Merge CI Gate Locally
 
@@ -26,7 +26,8 @@ Before hotfixing `main`, reproduce the failing `qa-gate` step in the same order 
 
 ```bash
 python -m pip install --upgrade pip "setuptools>=84.1.0"
-pip install -e ".[test]" ruff bandit pip-audit
+pip install --require-hashes -r requirements.lock
+pip install --no-deps -e .
 
 ruff check .
 bandit -r src/
@@ -35,10 +36,10 @@ PYTHONPATH=src pytest -v --cov=platform_jobs --cov-report=term-missing --cov-fai
 bash slurm/run_feature_job.sbatch
 ```
 
-Any hotfix touching `AGENTS.md`, `.github/workflows/`, `pyproject.toml`, or `slurm/*.sbatch` is dual-controlled by `.github/CODEOWNERS` and requires explicit `@jmwuerth` sign-off before merge.
+If dependencies changed, regenerate `requirements.lock` with `uv pip compile pyproject.toml --extra test --generate-hashes` (including `ruff`, `bandit`, `pip-audit`, and `cyclonedx-bom`) and verify the hash-pinned install above. Any hotfix touching `AGENTS.md`, `.github/workflows/`, `pyproject.toml`, `requirements.lock`, or `slurm/*.sbatch` is dual-controlled by `.github/CODEOWNERS` and requires explicit `@jmwuerth` sign-off before merge.
 
 ## Escalation Rules
 
-* **L1 / Offshore triage (first response):** Collect `sacct`, `seff`, `scontrol`, and `logs/%x_%j.err` output; verify resource flags and thread pinning in `slurm/run_feature_job.sbatch`; run the local `PYTHONPATH=src pytest -v` suite; inspect `data/dlq/poison` with PySpark; execute at most one clean retry of the unmodified pipeline. For CI failures, reproduce the failing `ruff`, `bandit`, `pip-audit`, or `pytest --cov=platform_jobs --cov-fail-under=80` gate locally; for CVE alerts, retrieve the `cyclonedx-sbom` artifact to confirm installed versions. Never loosen cgroup limits, add Python row `@udf`s, or drop `is_poison` checks as a workaround.
-* **Principal Engineer escalation (architectural / SLA decisions):** Required for repeated `ExitCode 137`, any pipeline code exception or `RAW_SCHEMA` change, sustained DLQ spikes or upstream schema drift, recurring `TIMEOUT` on normal volume, any missing/late curated partition that jeopardizes the morning scoring SLA, or any security/CVE/secret finding from `pip-audit`, CodeQL, or Gitleaks. The Principal Engineer owns decisions on salting/AQE tuning, `--mem`/`--driver-memory` changes, DLQ policy, and coordinated downstream communication.
+* **L1 / Offshore triage (first response):** Collect `sacct`, `seff`, `scontrol`, and `logs/%x_%j.err` output; verify resource flags and thread pinning in `slurm/run_feature_job.sbatch`; run the local `PYTHONPATH=src pytest -v` suite; inspect `data/dlq/poison` with PySpark; execute at most one clean retry of the unmodified pipeline. For CI failures, install from `requirements.lock` with `--require-hashes` and reproduce the failing `ruff`, `bandit`, `pip-audit`, or `pytest --cov=platform_jobs --cov-fail-under=80` gate locally; for CVE alerts, retrieve the `cyclonedx-sbom` artifact to confirm installed versions. Never loosen cgroup limits, add Python row `@udf`s, or drop `is_poison` checks as a workaround.
+* **Principal Engineer escalation (architectural / SLA decisions):** Required for repeated `ExitCode 137`, any pipeline code exception or `RAW_SCHEMA` change, sustained DLQ spikes or upstream schema drift, recurring `TIMEOUT` on normal volume, any missing/late curated partition that jeopardizes the morning scoring SLA, or any security/CVE/secret finding from `pip-audit`, Dependency Review, CodeQL, or Gitleaks. The Principal Engineer owns decisions on salting/AQE tuning, `--mem`/`--driver-memory` changes, DLQ policy, and coordinated downstream communication.
 * **HPC / Slurm admin escalation:** Required for `NODE_FAIL`, drained/unavailable nodes, or suspected shared-node resource abuse by another tenant; include `job_id`, `NodeList`, and `seff` output.

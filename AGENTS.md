@@ -34,4 +34,9 @@ These rules are mandatory for every agent session and code change. Architecture 
   2. `pytest -v` — full PySpark integration suite (`PYTHONPATH=src` when invoking from outside the repo root)
   3. `bash slurm/run_feature_job.sbatch` — local batch script smoke test (falls back to `local[2]` without Slurm)
   4. `bandit -r src/` and `pip-audit` — static security and dependency audits mirroring CI
-- Ensure the GitHub Actions `qa-gate` check is green before merge; changes to `/slurm/`, `/.github/workflows/`, `/src/platform_jobs/`, or `/docs/` require CODEOWNERS review.
+- Ensure the GitHub Actions `qa-gate` check is green before merge; changes to `/slurm/`, `/.github/workflows/`, `/src/platform_jobs/`, `/docs/`, or `requirements.lock` require CODEOWNERS review.
+
+### 6. Keep the hash-pinned lockfile in sync
+- Whenever dependencies in `pyproject.toml` or CI tool requirements change, regenerate `requirements.lock` with SHA-256 hashes covering runtime, test, lint, security, and SBOM tools:
+  `uv pip compile pyproject.toml --extra test --generate-hashes --python-version 3.11 --python-platform linux --output-file requirements.lock -` (appending `ruff`, `bandit`, `pip-audit`, `cyclonedx-bom` on stdin).
+- Never bypass `pip install --require-hashes -r requirements.lock` in `.github/workflows/ci.yml` or `.github/workflows/sbom.yml`, and never commit unpinned or hashless dependencies to `requirements.lock`.

@@ -8,8 +8,9 @@
 - [ ] DLQ & negative tests updated (`is_poison` routing and `pytest` assertions intact)
 - [ ] Slurm cgroup limits respected (`--driver-memory` at 50–60% of `--mem`; thread env vars pinned)
 - [ ] Static checks (`ruff`, `bandit`, `pip-audit`) pass and coverage meets or exceeds the **80% floor** (`pytest --cov=platform_jobs --cov-fail-under=80`)
-- [ ] Dual-control governance or infrastructure edits (`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, `slurm/*.sbatch`) are flagged for explicit `CODEOWNERS` review
-- [ ] Local `pytest -v` and GitHub Actions `qa-gate`, `CodeQL`, and `Secret Scan` pass
+- [ ] `requirements.lock` SHA-256 hashes were regenerated if dependencies changed (`uv pip compile pyproject.toml --extra test --generate-hashes`), and CI hash-pinned installs pass
+- [ ] Dual-control governance or infrastructure edits (`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, `requirements.lock`, `slurm/*.sbatch`) are flagged for explicit `CODEOWNERS` review
+- [ ] Local `pytest -v` and GitHub Actions `qa-gate`, `CodeQL`, `Secret Scan`, and `Dependency Review` pass
 
 ## Notes
 
