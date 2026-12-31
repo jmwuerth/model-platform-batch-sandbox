@@ -1,5 +1,7 @@
 import pytest
+
 from platform_jobs.feature_pipeline import build_spark, run_pipeline
+
 
 @pytest.fixture(scope="session")
 def spark():

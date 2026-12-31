@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   qa-gate:
@@ -27,12 +29,22 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip "setuptools>=84.1.0"
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           else
-            pip install pyspark pytest
+            pip install -e .
           fi
+          pip install pytest ruff bandit pip-audit
+
+      - name: Lint with ruff
+        run: ruff check .
+
+      - name: Static security scan with bandit
+        run: bandit -r src/
+
+      - name: Audit dependencies with pip-audit
+        run: pip-audit
 
       - name: Run PySpark integration tests
         run: PYTHONPATH=src pytest -v
