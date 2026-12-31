@@ -16,6 +16,11 @@ Most PySpark examples focus on happy-path transformations on dedicated cloud clu
 
 **This repository solves those gaps in one runnable blueprint**—combining skew-resistant PySpark feature engineering, Parquet Dead-Letter Queue (DLQ) quarantine, strict Slurm/cgroup resource governance, automated CI/CD QA gates, and zero-wait local onboarding.
 
+### Automated AI & CI/CD Verification Guardrails
+
+* **AI Coding Agent Guardrails (`AGENTS.md`):** Automatically loaded in every agent session to enforce our Golden Rules—no unvetted row-level Python UDFs (native JVM Spark SQL functions only), Parquet DLQ quarantine for corrupt records (`data/dlq/poison`), the 50% Slurm cgroup/driver-memory split with math-library threads pinned to allocated cores, skew-safe two-stage salting/AQE joins, and negative test coverage for bad inputs.
+* **Automated Quality & Security Gates (`.github/workflows/ci.yml`):** GitHub Actions runs `ruff`, `bandit`, `pip-audit`, and the full `pytest` integration suite on every push and every PR targeting `main`, complementing zero-wait local execution via `pytest` and the local Slurm wrapper smoke test.
+
 ## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
 2. **Cleaning & Feature Engineering (`src/platform_jobs/feature_pipeline.py`):** It quarantines corrupt or invalid records into a Dead-Letter Queue (`data/dlq/poison`) and aggregates valid events by `account_id` and `event_date`.
@@ -108,9 +113,14 @@ flowchart TD
 
 ## CI/CD & Automated QA Gate
 
-The workflow in `.github/workflows/ci.yml` enforces QA-to-production separation by running on every `push` and `pull_request` targeting `main`. Its `qa-gate` job provisions a clean `ubuntu-latest` runner, checks out the repository, installs Java 17 (Temurin) and Python 3.11, installs dependencies (`requirements.txt` when present, otherwise `pyspark` and `pytest`), and executes `PYTHONPATH=src pytest -v`.
+The workflow in `.github/workflows/ci.yml` enforces QA-to-production separation by running on every `push` (all branches) and every `pull_request` targeting `main`. Its `qa-gate` job provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs project dependencies from `pyproject.toml` (`requirements.txt` when present, otherwise `pip install -e .`) along with `pytest`, `ruff`, `bandit`, and `pip-audit`, then runs the full pre-merge verification pipeline:
 
-This gate runs the PySpark integration suite before changes merge into `main`, validating the two-stage salted aggregation behavior and Parquet DLQ quarantine routing (including the quarantined row count written to the DLQ dataset).
+* **`ruff check .`**: static linting and import-formatting checks to keep code style consistent.
+* **`bandit -r src/`**: static security analysis of the pipeline source for common Python vulnerabilities.
+* **`pip-audit`**: dependency vulnerability audit against published security advisories.
+* **`PYTHONPATH=src pytest -v`**: the full PySpark integration suite, validating two-stage salted aggregation behavior and Parquet DLQ quarantine routing (including the quarantined row count written to the DLQ dataset).
+
+All four checks must pass before changes merge into `main`, while developers can run the same verification locally (`ruff`, `bandit`, `pip-audit`, `pytest`, and `bash slurm/run_feature_job.sbatch`) with zero cluster wait.
 
 ## Environment Separation & Promotion Architecture (QA vs. Production)
 
@@ -191,6 +201,7 @@ bash run_feature_job.sbatch
 ├── .github/CODEOWNERS                # Default + path-based architectural code ownership
 ├── .github/pull_request_template.md  # PR checklist enforcing platform Golden Rules
 ├── .github/workflows/ci.yml          # GitHub Actions QA gate (Java 17 + Python 3.11 + pytest)
+├── AGENTS.md                         # AI coding agent guardrails and verification rules
 ├── data/                             # Local sample input/output data
 ├── docs/ADR-001.md                   # Architecture Decision Record: resilient PySpark on Slurm
 ├── docs/RUNBOOK.md                   # Production support & incident escalation matrix
