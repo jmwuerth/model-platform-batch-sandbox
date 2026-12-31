@@ -70,10 +70,12 @@ Reference batch feature-engineering pipeline demonstrating resilient data moveme
 
 ```mermaid
 flowchart TD
-    subgraph T1["Tier 1 · SDLC & QA Gate (.github/workflows/ci.yml)"]
-        PR["Feature Branch PR"] --> GHA["Fail-Fast GitHub Actions Runner<br/>(Java 17 + Python 3.11)"]
-        GHA --> TESTS["pytest Integration Suite<br/>(tmp_path isolation, salted aggregation & DLQ assertions)"]
-        TESTS --> MERGE["Merge Gate to main"]
+    subgraph T1["Tier 1 · SDLC & QA Gate (AGENTS.md, CODEOWNERS & GitHub Actions)"]
+        PR["Authoring & Dual-Control<br/>Feature Branch PR guided by AGENTS.md<br/>Protected by .github/CODEOWNERS sign-off"] --> GHA["SHA-Pinned GitHub Actions Runner<br/>(Java 17 + Python 3.11)"]
+        GHA --> STATIC["Static & Supply-Chain Security Shield<br/>ruff (lint/format), bandit (SAST), pip-audit (SCA)<br/>CodeQL (semantic analysis), Gitleaks (secret scan), CycloneDX SBOM"]
+        STATIC --> TESTS["Behavioral & Coverage Gate<br/>pytest Integration Suite<br/>(tmp_path isolation, salted aggregation & DLQ assertions)"]
+        TESTS --> COV["80%+ Test Coverage Floor<br/>(pytest-cov --cov-fail-under=80)"]
+        COV --> MERGE["Merge Gate to main"]
     end
 
     subgraph T2["Tier 2 · Slurm Resource & Cgroup Governance (run_feature_job.sbatch)"]
@@ -105,13 +107,13 @@ flowchart TD
     classDef store fill:#FFFBEA,stroke:#B7791F,stroke-width:1px,color:#5F370E;
     classDef gate fill:#FEEBC8,stroke:#DD6B20,stroke-width:1px,color:#7B341E;
 
-    class PR,GHA,TESTS,MERGE qa;
+    class PR,GHA,STATIC,TESTS,COV,MERGE qa;
     class ALLOC,MEM,THREADS slurm;
     class RAW,SCHEMA,FILTER,POISON,VALID,SALT,REAGG,DLQ spark;
     class CURATED store;
 ```
 
-*The diagram separates pre-merge QA validation from `batch-prod` Slurm execution, showing how promoted code runs within pinned CPU and split-memory cgroup limits. It also traces how `is_poison` quarantine routes bad records to the Parquet DLQ so valid feature aggregation and curated outputs continue protecting batch SLAs.*
+*The diagram separates pre-merge AI governance and the multi-layered static/security shield (SHA-pinned `ruff`, `bandit`, `pip-audit`, CodeQL, Gitleaks, and CycloneDX SBOM) plus the 80%+ `pytest` coverage gate from `batch-prod` Slurm execution, showing how promoted code runs within pinned CPU and split-memory cgroup limits. It also traces how `is_poison` quarantine routes bad records to the Parquet DLQ so valid feature aggregation and curated outputs continue protecting batch SLAs.*
 
 ## CI/CD & Automated QA Gate
 
