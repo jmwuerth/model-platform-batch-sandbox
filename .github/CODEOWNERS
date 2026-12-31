@@ -1,3 +1,8 @@
+# TEMPLATE DAY 1: Replace every `@jmwuerth` below with your own GitHub user,
+# team, or org team handle (for example `@acme/platform-data`). Until you do,
+# CODEOWNERS reviews on newly scaffolded repos will be routed to the template
+# author and branch-protection reviews may fail.
+#
 # Default owner for all files in the repository.
 * @jmwuerth
 

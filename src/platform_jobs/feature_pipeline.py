@@ -5,10 +5,13 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
+# TEMPLATE DAY 1: Replace this schema with the fields your raw feed actually emits.
+# Keep `_corrupt_record` as a StringType column when using PERMISSIVE mode so
+# malformed rows can be quarantined instead of failing the batch.
 RAW_SCHEMA = StructType([
-    StructField("account_id", StringType(), True),
-    StructField("event_date", StringType(), True),
-    StructField("amount", DoubleType(), True),
+    StructField("account_id", StringType(), True),   # TEMPLATE: primary business key
+    StructField("event_date", StringType(), True),   # TEMPLATE: partition/grouping date
+    StructField("amount", DoubleType(), True),        # TEMPLATE: numeric measure to validate
     StructField("_corrupt_record", StringType(), True),
 ])
 
@@ -32,6 +35,8 @@ def run_pipeline(spark: SparkSession, input_path: str, curated_path: str, dlq_pa
         .json(input_path)
     )
 
+    # TEMPLATE DAY 1: Customize the poison/business-rule predicate for your domain.
+    # Quarantine bad rows (do not silently drop) so they remain auditable.
     is_poison = (
         F.col("_corrupt_record").isNotNull()
         | F.col("account_id").isNull()
@@ -41,12 +46,14 @@ def run_pipeline(spark: SparkSession, input_path: str, curated_path: str, dlq_pa
     )
 
     poison_df = raw_df.filter(is_poison).select(
+        # TEMPLATE: preserve enough raw context to triage quarantined records.
         F.coalesce(F.col("_corrupt_record"), F.to_json(F.struct("account_id", "event_date", "amount"))).alias("raw_record"),
         F.current_timestamp().alias("quarantined_at"),
     )
 
     valid_df = raw_df.filter(~is_poison).drop("_corrupt_record")
 
+    # TEMPLATE: Keep/adjust salting for skewed high-cardinality keys.
     salted_df = valid_df.withColumn("salt", (F.rand(seed=42) * 4).cast("int"))
     partial_agg = salted_df.groupBy("account_id", "event_date", "salt").agg(
         F.count("*").alias("partial_tx_count"),
@@ -63,6 +70,7 @@ def run_pipeline(spark: SparkSession, input_path: str, curated_path: str, dlq_pa
     if poison_count > 0:
         poison_df.write.mode("overwrite").parquet(dlq_path)
 
+    # TEMPLATE DAY 1: Change partition column/output schema to match your feature contract.
     features_df.write.mode("overwrite").partitionBy("event_date").parquet(curated_path)
     return {"valid_groups": feature_count, "quarantined_records": poison_count}
 

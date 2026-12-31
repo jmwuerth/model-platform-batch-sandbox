@@ -1,4 +1,6 @@
 [project]
+# TEMPLATE DAY 1: Rename the package/distribution if you copy this pipeline.
+# Keep the module name under src/ in sync (default: src/platform_jobs/).
 name = "model-platform-batch-sandbox"
 version = "0.1.0"
 description = "PySpark feature-engineering & Slurm batch orchestration reference pipeline"
@@ -9,6 +11,7 @@ dependencies = ["pyspark>=3.5.0"]
 test = ["pytest>=7", "pytest-cov>=5"]
 
 [tool.pytest.ini_options]
+# TEMPLATE DAY 1: Update pythonpath/src package name if you rename src/platform_jobs.
 pythonpath = ["src"]
 testpaths = ["tests"]
 

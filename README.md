@@ -1,4 +1,4 @@
-# Model Platform Batch Sandbox (PySpark + Slurm)
+# Model Platform Batch Feature-Engineering Template (PySpark + Slurm)
 
 [![CI](https://github.com/jmwuerth/model-platform-batch-sandbox/actions/workflows/ci.yml/badge.svg)](https://github.com/jmwuerth/model-platform-batch-sandbox/actions/workflows/ci.yml)
 
@@ -25,6 +25,35 @@ Most PySpark examples focus on happy-path transformations on dedicated cloud clu
 * **Trust Green Pull Requests Without Line-by-Line Review:** `pytest` proves the pipeline logic works (including corrupt-input negative cases), while the three-layer static shield—`ruff`, `bandit`, and `pip-audit`—keeps AI-generated and human-written code clean, secure, and free of vulnerable dependencies before merge.
 * **Defense-in-Depth Automation:** An 80%+ coverage floor (`pytest-cov`), CodeQL semantic analysis, Gitleaks secret scanning, and a CycloneDX JSON SBOM on every build extend the gate from code style to supply-chain and secret hygiene.
 * **Hash-Pinned Supply Chain & Disclosure:** `requirements.lock` pins SHA-256 wheel hashes installed with `pip install --require-hashes`, `dependency-review.yml` blocks vulnerable PR dependencies, and `SECURITY.md` defines supported versions and private vulnerability reporting.
+
+
+## Using This Repository as a Team Template
+
+This repository is designed to be used as a GitHub **Template Repository** for new PySpark/Slurm feature-engineering pipelines.
+
+### Scaffold a new pipeline from this template
+
+```bash
+gh repo create <org>/<new-pipeline-name> \
+  --template jmwuerth/model-platform-batch-sandbox \
+  --private \
+  --clone
+```
+
+### Day-1 Template Customization Checklist
+
+- [ ] **Update CODEOWNERS:** Replace `@jmwuerth` in `.github/CODEOWNERS` with your own `@<org>/<team-name>` (or user/team handles) so branch-protection reviews route to the right owners.
+- [ ] **Rename the package/module (optional):** If desired, rename `name` / `pythonpath` in `pyproject.toml` and the `src/platform_jobs/` package (keep imports/tests/`PYTHONPATH` in sync).
+- [ ] **Define your data contract:** Replace `RAW_SCHEMA`, the `is_poison` validation rules, key columns (`account_id`, `event_date`, `amount`), and output schema in `src/platform_jobs/feature_pipeline.py` for your feed.
+- [ ] **Tune Slurm resources:** Adjust `#SBATCH --mem` / `--cpus-per-task` / `--time` in `slurm/run_feature_job.sbatch`, and keep `--driver-memory` at ~50% of `--mem` with `OMP_NUM_THREADS`/`OPENBLAS_NUM_THREADS` pinned to `${SLURM_CPUS_PER_TASK}`.
+- [ ] **Update paths and docs:** Set default input/curated/DLQ paths (`data/raw/events.ndjson`, `data/curated/features`, `data/dlq/poison`) and refresh `README.md`, `docs/ADR-001.md`, and `docs/RUNBOOK.md` for your domain/SLA.
+- [ ] **Verify gates locally:** Run the full local verification suite (see below / `CONTRIBUTING.md`) before the first PR.
+
+### Why This Template Runs Natively in Slurm Cgroups Instead of Docker
+
+- **Shared HPC clusters ban the Docker daemon.** Standard Docker requires root-equivalent daemon privileges on shared compute nodes, which is not acceptable on multi-tenant Slurm/HPC clusters.
+- **Production runs inside cgroup-governed environments.** HPC Spark workloads run directly in isolated virtual/Conda environments governed by Linux cgroups (modeled by `slurm/run_feature_job.sbatch` via `--mem`, `--cpus-per-task`, and math-library thread pinning). Where container packaging is required, HPC sites typically use rootless runtimes such as Apptainer/Singularity rather than Docker.
+- **Faster, safer local onboarding on Apple Silicon.** Omitting Docker keeps the Day-1 local inner loop fast on M1 Macs by avoiding x86/JVM container emulation overhead while still preserving the same Slurm/cgroup resource-governance model in the batch script.
 
 ## Where This Pipeline Fits in an ML Platform
 1. **Raw Ingestion (`data/raw/events.ndjson`):** It reads raw, unvalidated event records (such as financial or account activity logs).
@@ -204,8 +233,10 @@ pip install pyspark pytest
 PYTHONPATH=src pytest -v
 
 # 3. Smoke-test the Slurm wrapper locally (falls back to local[2] when Slurm is absent)
-bash run_feature_job.sbatch
+bash slurm/run_feature_job.sbatch
 ```
+
+For the full CI-parity gate (hash-pinned install, `ruff`, `bandit`, `pip-audit`, 80% coverage floor), see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ### 2. Platform Guardrails ("Golden Rules" for Contributors)
 
@@ -224,7 +255,7 @@ bash run_feature_job.sbatch
 
 ```text
 .
-├── .github/CODEOWNERS                      # Default + path-based architectural code ownership
+├── .github/CODEOWNERS                      # Default + path-based architectural code ownership (template: replace handles)
 ├── .github/pull_request_template.md        # PR checklist enforcing platform Golden Rules
 ├── .github/workflows/ci.yml                # QA gate: hash-pinned ruff, bandit, pip-audit, pytest-cov
 ├── .github/workflows/codeql.yml            # Python semantic taint and data-flow analysis
@@ -232,13 +263,14 @@ bash run_feature_job.sbatch
 ├── .github/workflows/secret-scan.yml       # Gitleaks secret scanning on push and PR
 ├── .github/workflows/sbom.yml              # CycloneDX JSON SBOM artifact on every build
 ├── AGENTS.md                               # AI coding agent guardrails and verification rules
+├── CONTRIBUTING.md                         # Local inner loop, Golden Rules, and PR expectations
 ├── data/                                   # Local sample input/output data
 ├── docs/ADR-001.md                         # Architecture Decision Record: resilient PySpark on Slurm
 ├── docs/RUNBOOK.md                         # Production support & incident escalation matrix
 ├── requirements.lock                       # SHA-256 hash-pinned runtime, test, lint, security & SBOM deps
 ├── SECURITY.md                             # Supported versions & private vulnerability disclosure
-├── slurm/run_feature_job.sbatch            # Slurm batch entrypoint with CPU pinning
-├── src/platform_jobs/                      # PySpark feature pipeline implementation
+├── slurm/run_feature_job.sbatch            # Slurm batch entrypoint with CPU/memory governance
+├── src/platform_jobs/                      # PySpark feature pipeline implementation (template defaults)
 └── tests/                                  # PySpark integration tests
 ```
 
