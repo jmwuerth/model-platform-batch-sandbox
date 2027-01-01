@@ -185,6 +185,12 @@ All code—whether written by an engineer or an AI coding assistant (`AGENTS.md`
 * **Automated Quality & Security Gates:** `.github/workflows/ci.yml` installs hash-verified dependencies (`pip install --require-hashes -r requirements.lock`) and enforces `ruff`, `bandit` (SAST), `pip-audit` (SCA), and an 80%+ `pytest-cov` floor, backed by CodeQL, Gitleaks secret scanning, PR Dependency Review, and a CycloneDX SBOM.
 * **Dual-Control Approvals:** `.github/CODEOWNERS` requires explicit human sign-off on high-blast-radius files (`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, `requirements.lock`, and `slurm/*.sbatch`) before promotion to `batch-prod`.
 
+#### 5. Why does the pipeline write curated features and the Dead-Letter Queue (DLQ) in Apache Parquet instead of CSV or JSON?
+Apache Parquet is a compressed, column-oriented binary file format built for fast analytics and machine learning workloads, unlike row-based text formats (such as CSV or raw NDJSON):
+* **Column & Partition Pruning (`data/curated/features`):** Because Parquet stores values column-by-column and our output is partitioned by `event_date`, downstream scoring jobs read only the specific feature columns and date folders they need without scanning entire rows or historical partitions.
+* **Embedded Schema & High Compression:** Parquet embeds strict column data types in the file footer (preventing silent schema drift) and compresses repetitive values far more efficiently than raw JSON text.
+* **Queryable DLQ Triage (`data/dlq/poison`):** Storing quarantined `raw_record` payloads and `quarantined_at` timestamps in Parquet keeps malformed records compact, strongly typed, and immediately queryable via PySpark or SQL during incident triage.
+
 ## CI/CD & Automated QA Gate
 
 The workflows in `.github/workflows/` (`ci.yml`, `codeql.yml`, `secret-scan.yml`, `sbom.yml`, and `dependency-review.yml`) enforce QA-to-production separation on every `push` (all branches for CI, secret scanning, and SBOM) and every `pull_request` targeting `main`. The `qa-gate` job in `.github/workflows/ci.yml` provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs all runtime, test, lint, security, and SBOM tools from the SHA-256 hash-pinned `requirements.lock` with `pip install --require-hashes -r requirements.lock` followed by `pip install --no-deps -e .`, then runs the full pre-merge verification pipeline:
