@@ -148,6 +148,43 @@ flowchart TD
 
 *The diagram separates pre-merge AI governance, hash-pinned `requirements.lock` installs, PR Dependency Review, and the multi-layered static/security shield (SHA-pinned `ruff`, `bandit`, `pip-audit`, CodeQL, Gitleaks, and CycloneDX SBOM) plus the 80%+ `pytest` coverage gate from `batch-prod` Slurm execution, showing how promoted code runs within pinned CPU and split-memory cgroup limits. It also traces how `is_poison` quarantine routes bad records to the Parquet DLQ so valid feature aggregation and curated outputs continue protecting batch SLAs.*
 
+## Architecture & Onboarding FAQ
+
+### Platform Architecture & Control Matrix
+
+For new engineers joining the team, this matrix maps each core platform responsibility to the architectural pattern and repository artifact that enforces it:
+
+| Platform Area | How This Template Handles It | Key Repository Artifacts |
+| :--- | :--- | :--- |
+| **Shared Cluster Stability (Slurm & Linux)** | Prevents Linux cgroup OOM kills (`ExitCode 137`) and CPU throttling on shared compute nodes rather than assuming dedicated cloud clusters. | `slurm/run_feature_job.sbatch` (50/50 JVM heap vs. cgroup off-heap split; `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` pinned to `$SLURM_CPUS_PER_TASK`). |
+| **Data Movement & Skew Protection** | Decouples upstream feature engineering from downstream model scoring/training so messy feeds never delay morning SLAs or skew downstream models. | `src/platform_jobs/feature_pipeline.py` (two-stage key salting `0..3` + AQE skew joins, `PERMISSIVE` parsing, Parquet DLQ quarantine, date-partitioned output). |
+| **SDLC & Environment Promotion** | Enforces strict promotion gates between local workstations, isolated CI runners, and the `batch-prod` Slurm partition so untested code never reaches production. | `.github/workflows/ci.yml` (`qa-gate` on isolated `ubuntu-latest` with Java 17 / Python 3.11) vs. `batch-prod` Slurm execution. |
+| **Risk & Supply-Chain Governance** | Treats AI-generated code and third-party dependencies as operational risks, mitigated by defense-in-depth static analysis, hash-pinned locks, and dual control. | `AGENTS.md`, `.github/CODEOWNERS`, `requirements.lock` (`--require-hashes`), `ruff`, `bandit`, `pip-audit`, CodeQL, Gitleaks, CycloneDX SBOM, and 80%+ coverage floor. |
+| **Distributed & Day-1 Onboarding** | Eliminates time-zone handoff bottlenecks and multi-day cluster credential delays so new contributors can validate changes locally on Day 1 without live screen-shares. | Zero-wait local inner loop (`tmp_path` `pytest` isolation + `bash slurm/run_feature_job.sbatch` local fallback), explicit Golden Rules in `AGENTS.md`, and PR checklist. |
+| **Production Support & Incident Triage** | Provides built-in operational observability and deterministic incident triage rather than silent data drops or crashed batches. | `docs/RUNBOOK.md`, Parquet DLQ (`data/dlq/poison` with `raw_record` + `quarantined_at`), and Slurm triage commands (`sacct`, `seff`). |
+
+### Frequently Asked Questions (New Team Members)
+
+#### 1. How are Spark and Python workloads isolated on our shared Slurm nodes so we avoid noisy-neighbor contention or `ExitCode 137` OOM kills?
+We enforce strict Linux cgroup boundaries in `slurm/run_feature_job.sbatch` using two rules:
+* **50/50 Memory Split:** We allocate `--driver-memory` at 50% of `#SBATCH --mem` (e.g., `2g` JVM heap inside a `4G` cgroup), leaving safe headroom for off-heap Tungsten buffers, Python workers, and OS overhead.
+* **Native Thread Pinning:** We pin `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS` to `${SLURM_CPUS_PER_TASK}` so underlying C/BLAS math libraries do not spawn runaway threads that trigger cgroup CPU throttling.
+
+#### 2. When upstream feeds deliver malformed records or sudden volume skew before morning scoring SLAs, do we fail the batch or quarantine bad rows?
+We quarantine invalid rows without failing the batch or silently dropping data:
+* **Skew Mitigation:** `src/platform_jobs/feature_pipeline.py` uses two-stage key salting (`salt` `0..3`) alongside Adaptive Query Execution (`spark.sql.adaptive.skewJoin.enabled=true`) so high-volume keys do not overwhelm a single executor.
+* **Parquet DLQ Quarantine:** `PERMISSIVE` schema parsing and `is_poison` domain checks route malformed JSON or invalid records to `data/dlq/poison` (with `raw_record` and `quarantined_at` metadata) while valid records finish writing to date-partitioned Parquet (`data/curated/features`) on schedule.
+
+#### 3. What does our local development and testing loop look like—do I need shared QA cluster credentials before I can run tests or open a PR?
+No—you have full local execution parity on Day 1 without waiting for SSH keys, Kerberos tickets, or Slurm cluster access:
+* **Isolated Local Execution:** Running `PYTHONPATH=src pytest -v` executes the full PySpark integration suite (including salted aggregations and corrupt-input DLQ assertions) inside ephemeral `tmp_path` directories, and `bash slurm/run_feature_job.sbatch` automatically falls back to `local[2]` when Slurm is absent.
+* **Asynchronous Code Reviews:** `AGENTS.md` and `.github/pull_request_template.md` document our Golden Rules upfront, and automated CI checks handle style, security, and coverage verification across time zones without requiring live screen-shares.
+
+#### 4. How do our CI/CD promotion gates handle AI-assisted code changes and protect high-blast-radius infrastructure configs?
+All code—whether written by an engineer or an AI coding assistant (`AGENTS.md`)—must pass an automated multi-layer verification pipeline before merging to `main`:
+* **Automated Quality & Security Gates:** `.github/workflows/ci.yml` installs hash-verified dependencies (`pip install --require-hashes -r requirements.lock`) and enforces `ruff`, `bandit` (SAST), `pip-audit` (SCA), and an 80%+ `pytest-cov` floor, backed by CodeQL, Gitleaks secret scanning, PR Dependency Review, and a CycloneDX SBOM.
+* **Dual-Control Approvals:** `.github/CODEOWNERS` requires explicit human sign-off on high-blast-radius files (`AGENTS.md`, `.github/workflows/`, `pyproject.toml`, `requirements.lock`, and `slurm/*.sbatch`) before promotion to `batch-prod`.
+
 ## CI/CD & Automated QA Gate
 
 The workflows in `.github/workflows/` (`ci.yml`, `codeql.yml`, `secret-scan.yml`, `sbom.yml`, and `dependency-review.yml`) enforce QA-to-production separation on every `push` (all branches for CI, secret scanning, and SBOM) and every `pull_request` targeting `main`. The `qa-gate` job in `.github/workflows/ci.yml` provisions a clean `ubuntu-latest` runner with `contents: read` permissions, checks out the repository, installs Java 17 (Temurin) and Python 3.11, upgrades `pip` and `setuptools` to patched versions, installs all runtime, test, lint, security, and SBOM tools from the SHA-256 hash-pinned `requirements.lock` with `pip install --require-hashes -r requirements.lock` followed by `pip install --no-deps -e .`, then runs the full pre-merge verification pipeline:
